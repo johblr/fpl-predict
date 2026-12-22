@@ -37,10 +37,12 @@ def run(tmp_path, monkeypatch):
 
     def run(hours):
         run.left = timedelta(hours=hours)
-        cli.send(SimpleNamespace(data_dir=tmp_path), 1, None, if_due=True)
+        latest = {"elements": [e | {"id": i} for i, e in run.elements.items()]}
+        client = SimpleNamespace(data_dir=tmp_path, bootstrap=lambda max_age: latest)
+        cli.send(client, 1, None, if_due=True)
         return sent
 
-    run.advise, run.sent = advice, sent
+    run.advise, run.sent, run.elements = advice, sent, advice().elements
     return run
 
 
@@ -48,6 +50,26 @@ def test_sends_once_and_only_near_the_deadline(run):
     assert run(6.1) == []
     assert run(5.9) == ["GW17 plan: 52 points"]
     assert len(run(5)) == 1
+
+
+def test_late_news_is_sent_once_and_only_for_planned_players(run):
+    run(5.9)
+    run.elements[1]["news"] = "Sold, so not in the plan"
+    assert len(run(5)) == 1
+    run.elements[2]["news"] = "Hamstring injury"
+    run.elements[3]["news"] = ""
+    assert run(4)[1:] == ["GW17 late news: Buyer, Star"]
+    assert len(run(3)) == 2
+
+
+def test_late_news_quotes_only_a_new_club_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "club_quote", lambda player: "He is out.")
+    old = {i: {"web_name": f"P{i}", "news": "", "scout_news_link": "https://a"} for i in (1, 2)}
+    notify.mark(tmp_path, 17, "sent", notify.squad_news([1, 2], old))
+    new = {i: old[i] | {"news": "Knock", "scout_news_link": link}
+           for i, link in ((1, "https://a"), (2, "https://b"))}  # fmt: skip
+    (_, text), _ = notify.late_news(tmp_path, 17, DEADLINE, new)
+    assert text.startswith('P1: Knock\nhttps://a\n\nP2: Knock\n"He is out."\nhttps://b')
 
 
 def test_failure_alerts_once_then_recovers(run):

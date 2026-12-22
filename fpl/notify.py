@@ -16,6 +16,7 @@ import requests
 from fpl.api import HOUR, Client
 from fpl.auth import AuthError
 from fpl.data import POSITIONS
+from fpl.quotes import club_quote
 
 HOURS_BEFORE = 6
 MAX_BYTES = 4000  # ntfy turns anything over 4096 into an attachment
@@ -65,8 +66,7 @@ def next_deadline(client: Client, now: datetime) -> tuple[int, datetime]:
 
 def last_result(data_dir: Path, gw: int) -> str | None:
     """'sent', 'failed' (the alert went out) or None for a gameweek."""
-    path = data_dir / "notified.json"
-    return json.loads(path.read_text()).get(str(gw)) if path.exists() else None
+    return _record(data_dir, gw).get("result")
 
 
 def due(data_dir: Path, gw: int, deadline: datetime, now: datetime) -> bool:
@@ -76,8 +76,51 @@ def due(data_dir: Path, gw: int, deadline: datetime, now: datetime) -> bool:
     )
 
 
-def mark(data_dir: Path, gw: int, result: str) -> None:
-    (data_dir / "notified.json").write_text(json.dumps({str(gw): result}))
+def mark(data_dir: Path, gw: int, result: str, news: dict | None = None) -> None:
+    """`news` is what you have been told about the planned squad; see `squad_news`."""
+    record = {"result": result, "news": news or {}}
+    (data_dir / "notified.json").write_text(json.dumps({str(gw): record}))
+
+
+def _record(data_dir: Path, gw: int) -> dict:
+    path = data_dir / "notified.json"
+    return json.loads(path.read_text()).get(str(gw), {}) if path.exists() else {}
+
+
+def squad_news(squad, elements: dict) -> dict:
+    """{player: [FPL's news, link to the club's page]}, with text keys because it is saved as JSON."""
+    return {
+        str(p): [elements[int(p)]["news"], elements[int(p)].get("scout_news_link")]
+        for p in squad
+        if int(p) in elements
+    }
+
+
+def late_news(
+    data_dir: Path, gw: int, deadline: datetime, elements: dict
+) -> tuple[tuple[str, str] | None, dict]:
+    """((title, text) or None, news to save) for planned players whose news has changed."""
+    told = _record(data_dir, gw)["news"]
+    news = told | squad_news(told, elements)
+    names, lines = [], []
+    for p, (text, link) in news.items():
+        if text == told[p][0]:
+            continue
+        player = elements[int(p)]
+        names.append(player["web_name"])
+        lines.append(f"{player['web_name']}: {text or 'no longer flagged'}")
+        if text and link:
+            # An unchanged link is an older article, which could contradict the new flag.
+            quote = club_quote(player) if link != told[p][1] else None
+            lines += [f'"{quote}"'] if quote else []
+            lines.append(link)
+        lines.append("")
+    if not names:
+        return None, news
+    lines.append(
+        f"Your plan was made before this. Deadline {deadline.astimezone():%a %d %b %H:%M %Z}."
+    )
+    return (f"GW{gw} late news: {', '.join(names)}", "\n".join(lines)), news
 
 
 def failure(error: Exception, gw: int) -> tuple[str, str]:
