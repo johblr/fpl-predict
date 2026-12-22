@@ -1,6 +1,6 @@
 # fpl-predict
 
-A Fantasy Premier League assistant. It is read-only so far: it fetches and stores data, and cannot change your team.
+A Fantasy Premier League assistant. It recommends transfers, line-ups and chips. It is read-only: you make the changes yourself.
 
 ## Setup
 
@@ -16,6 +16,7 @@ uv run --env-file .env fpl status   # next deadline, squad, bank and chips left
 uv run --env-file .env fpl predict  # best players over the next 6 gameweeks; run sync first
 uv run --env-file .env fpl backtest # how good the predictions have been
 uv run --env-file .env fpl plan     # recommended transfers, line-up and chip; needs a login
+uv run --env-file .env fpl notify   # send the plan to your phone now
 uv run pytest
 ```
 
@@ -60,6 +61,38 @@ What rivals own does not change expected points, but it changes how far you can 
 `--caution` sets how much that matters. By default it is 0 (just score the most points) when you are behind in your league, and 0.05 (protect the lead) otherwise. Higher follows the crowd, and negative values gamble on unpopular players.
 
 It assumes prices stay as they are, and it cannot run while a free hit is active.
+
+## Phone notifications
+
+1. Generate a topic with `python3 -c "import secrets; print('fpl-' + secrets.token_hex(16))"` and put it in `.env` as `NTFY_TOPIC`.
+2. Install the ntfy app and subscribe to that topic.
+3. Check it with `uv run --env-file .env fpl notify --test`.
+
+The topic works like a password: anyone who knows it can read your plans. Messages never include your login, your team ID or other managers' names.
+
+## Running it on Fedora
+
+This sends the plan about 6 hours before each deadline. The machine must be on at some point in those 6 hours. If planning fails, for example because the login expired, you get one alert and it keeps trying until the deadline.
+
+1. On the Fedora machine, run `sudo dnf install uv`.
+2. From the machine that has the project, copy it over. This includes the saved injury history, but not the login:
+
+   ```bash
+   rsync -av --exclude .venv --exclude .env --exclude 'data/token*' --exclude data/notified.json ./ YOUR-FEDORA-HOST:fpl-predict/
+   ```
+
+3. On the Fedora machine, in `~/fpl-predict`, create `.env` as in Setup. Use the same IDs and `NTFY_TOPIC`, but a **new** refresh token from a separate login.
+4. Check it with `uv run --env-file .env fpl plan`, then start the timer:
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp deploy/fpl.* ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now fpl.timer
+   loginctl enable-linger   # keeps it running when you are logged out
+   ```
+
+`systemctl --user list-timers fpl.timer` shows the next check, and `journalctl --user -u fpl.service` shows the logs.
 
 ## Data
 

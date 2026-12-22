@@ -1,19 +1,20 @@
-"""Command line: `fpl sync`, `status`, `predict`, `backtest` and `plan`."""
+"""Command line: `fpl sync`, `status`, `predict`, `backtest`, `plan` and `notify`."""
 
 import argparse
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
 
-from fpl import data, model
+from fpl import data, model, notify
 from fpl.api import Client
 from fpl.auth import AuthError
 from fpl.backtest import backtest
-from fpl.optimiser import CAUTION, optimise, swing
+from fpl.optimiser import CAUTION, Plan, optimise, swing
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 HORIZON = 6
@@ -94,7 +95,7 @@ def predictions(client: Client) -> dict:
     boot = client.bootstrap()
     events = [e for e in boot["events"] if not e["finished"] and not e["is_current"]][:HORIZON]
     if not events:
-        sys.exit("fpl: no gameweeks left this season")
+        raise RuntimeError("no gameweeks left this season")
     gws = [e["id"] for e in events]
     fixtures = [
         {"gw": f["event"], "home": f["team_h"], "away": f["team_a"]}
@@ -152,16 +153,33 @@ def default_caution(total: int, managers: list, league_id: int | None) -> float:
     return 0.0 if league_id and behind else CAUTION
 
 
-def plan(
-    client: Client, entry_id: int | None, league_id: int | None = None, caution: float | None = None
-) -> None:
+@dataclass
+class Advice:
+    best: Plan
+    untouched: Plan
+    chipless: Plan
+    alternative: Plan
+    caution: float
+    other_caution: float
+    active: str | None  # chip already switched on
+    free: int
+    expected: dict
+    elements: dict
+    ownership: dict
+    managers: list
+    total: int
+
+
+def advise(
+    client: Client, entry_id: int | None, league_id: int | None, caution: float | None = None
+) -> Advice:
     if not entry_id:
-        sys.exit("fpl: plan needs FPL_ENTRY_ID in .env")
+        raise RuntimeError("planning needs FPL_ENTRY_ID in .env")
     team = client.my_team(entry_id)
     active = next((c["name"] for c in team["chips"] if c["status_for_entry"] == "active"), None)
     if active == "freehit":
         # shortcut: FPL then only shows the temporary squad; support it if plans run after one
-        sys.exit("fpl: cannot plan while a free hit is active; run again after the deadline")
+        raise RuntimeError("cannot plan while a free hit is active; run again after the deadline")
 
     expected = predictions(client)
     first = min(next(iter(expected.values())))
@@ -198,7 +216,6 @@ def plan(
     }
     chips = chips_left(boot["chips"], used, first)
     forced = [c for c in chips if c["name"] == active and c["start_event"] <= first]
-    print("Working out the best plan, which can take a minute or two...", flush=True)
     with ProcessPoolExecutor(3) as pool:
         solving = [
             pool.submit(optimise, **args | change)
@@ -210,22 +227,37 @@ def plan(
             )
         ]
         best, untouched, chipless, alternative = [s.result() for s in solving]
+    return Advice(
+        best, untouched, chipless, alternative, caution, other, active, free, expected,
+        elements, ownership, managers, total,
+    )  # fmt: skip
+
+
+def plan(
+    client: Client, entry_id: int | None, league_id: int | None = None, caution: float | None = None
+) -> None:
+    print("Working out the best plan, which can take a minute or two...", flush=True)
+    advice = advise(client, entry_id, league_id, caution)
+    best, elements, ownership = advice.best, advice.elements, advice.ownership
+
+    def position_of(p):
+        return data.POSITIONS[elements[p]["element_type"]]
 
     def names(ids):
         return ", ".join(elements[p]["web_name"] for p in ids) or "none"
 
     week = best.weeks[0]
     print(f"\nGW{week.gw}: {week.points:.1f} expected points")
-    print(f"Chip: {week.chip or 'none'}{' (already active)' if active else ''}")
-    print(f"Transfers: {len(week.buys)}, {free} free, {week.hits * 4} points in hits")
+    print(f"Chip: {week.chip or 'none'}{' (already active)' if advice.active else ''}")
+    print(f"Transfers: {len(week.buys)}, {advice.free} free, {week.hits * 4} points in hits")
     for position in data.POSITIONS.values():
-        out = [p for p in week.sells if players[p]["position"] == position]
-        into = [p for p in week.buys if players[p]["position"] == position]
+        out = [p for p in week.sells if position_of(p) == position]
+        into = [p for p in week.buys if position_of(p) == position]
         if out:
             print(f"  {position}  out: {names(out)}\n       in:  {names(into)}")
     print("Starting XI:")
     for position in data.POSITIONS.values():
-        print(f"  {position}  {names(p for p in week.starters if players[p]['position'] == position)}")
+        print(f"  {position}  {names(p for p in week.starters if position_of(p) == position)}")
     print(f"Bench, in order: {names(week.bench)}")
     print(f"Captain: {names([week.captain])}, vice: {names([week.vice])}")
     flagged = [p for p in week.starters + week.bench if elements[p]["news"]]
@@ -234,16 +266,19 @@ def plan(
 
     if league_id:
         print("\nYour league, points compared with you:")
-        for m in managers:
-            print(f"  {m['entry_name'][:24]:<25}{m['total'] - total:+5}")
+        for m in advice.managers:
+            print(f"  {m['entry_name'][:24]:<25}{m['total'] - advice.total:+5}")
     print(f"\nHeld by {'league rivals' if league_id else 'managers near your rank'}, on average:")
     popular = [p for p in sorted(ownership, key=ownership.get, reverse=True) if ownership[p] >= 0.4]
     for p in popular:
         held = (p in week.starters) + (p == week.captain) * (2 if week.chip == "3xc" else 1)
         print(f"  {elements[p]['web_name']:<18}{ownership[p]:5.0%}   you {held:.0%}")
     print("  Expected points over the plan, and typical weekly swing against them:")
-    for label, value, option in (("this plan", caution, best), ("alternative", other, alternative)):
-        average = sum(swing(w, expected, ownership) for w in option.weeks) / len(option.weeks)
+    for label, value, option in (
+        ("this plan", advice.caution, best),
+        ("alternative", advice.other_caution, advice.alternative),
+    ):
+        average = sum(swing(w, advice.expected, ownership) for w in option.weeks) / len(option.weeks)
         print(
             f"    {label}, caution {value:g}: {option.points:.1f} points, +/-{average:.0f}, "
             f"captain {names([option.weeks[0].captain])}"
@@ -257,11 +292,34 @@ def plan(
             f"        out: {names(w.sells)}\n        in:  {names(w.buys)}"
         )
     print(f"\nOver {len(best.weeks)} gameweeks: {best.points:.1f} points")
-    print(f"Current squad untouched: {untouched.points:.1f} points")
-    if any(w.chip and w.chip != active for w in best.weeks):
-        print(f"Same without spending more chips: {chipless.points:.1f} points")
+    print(f"Current squad untouched: {advice.untouched.points:.1f} points")
+    if any(w.chip and w.chip != advice.active for w in best.weeks):
+        print(f"Same without spending more chips: {advice.chipless.points:.1f} points")
     if best.gap > 0.1:
         print(f"Time ran out: a better plan might exist, by at most {best.gap:.1f} points")
+
+
+def send(client: Client, entry_id: int | None, league_id: int | None, if_due: bool) -> None:
+    """Send the plan by ntfy. With `if_due`, only once, in the last hours before a deadline."""
+    config = notify.Config.from_env()
+    gw, deadline = notify.next_deadline(client, datetime.now(UTC))
+    if if_due and not notify.due(client.data_dir, gw, deadline, datetime.now(UTC)):
+        print(f"Nothing to do: GW{gw} deadline is {deadline.astimezone():%a %d %b %H:%M %Z}")
+        return
+    try:
+        sync(client, entry_id)
+        advice = advise(client, entry_id, league_id)
+        notify.publish(config, *notify.message(advice, deadline))
+    except Exception as error:
+        # Say so on the phone, once per gameweek. The timer keeps trying until the deadline.
+        if not if_due or notify.last_result(client.data_dir, gw) != "failed":
+            notify.publish(config, *notify.failure(error, gw), urgent=True)
+            if if_due:
+                notify.mark(client.data_dir, gw, "failed")
+        raise
+    if if_due:
+        notify.mark(client.data_dir, gw, "sent")
+    print(f"Sent the GW{gw} plan")
 
 
 def main() -> None:
@@ -272,6 +330,7 @@ def main() -> None:
         "predict": predict,
         "backtest": run_backtest,
         "plan": plan,
+        "notify": send,
     }
     parser.add_argument("command", choices=commands)
     parser.add_argument(
@@ -280,6 +339,12 @@ def main() -> None:
         help="plan only: 0 ignores rivals, higher protects a lead, negative gambles to catch up; "
         "default: 0 when behind in FPL_LEAGUE_ID, otherwise %g" % CAUTION,
     )
+    parser.add_argument(
+        "--if-due",
+        action="store_true",
+        help=f"notify only: send once, in the {notify.HOURS_BEFORE} hours before a deadline",
+    )
+    parser.add_argument("--test", action="store_true", help="notify only: send a test message")
     options = parser.parse_args()
     if options.caution is not None and not -0.2 <= options.caution <= 0.3:
         parser.error("--caution must be between -0.2 and 0.3")
@@ -293,8 +358,13 @@ def main() -> None:
     extra = {}
     if command is plan:
         extra = {"league_id": ids["FPL_LEAGUE_ID"], "caution": options.caution}
+    if command is send:
+        extra = {"league_id": ids["FPL_LEAGUE_ID"], "if_due": options.if_due}
     try:
+        if command is send and options.test:
+            notify.publish(notify.Config.from_env(), "Test", "Notifications work.")
+            return
         client = Client(DATA_DIR, os.environ.get("FPL_REFRESH_TOKEN", "").strip())
         command(client, ids["FPL_ENTRY_ID"], **extra)
-    except (AuthError, requests.RequestException) as error:
+    except (AuthError, requests.RequestException, RuntimeError) as error:
         sys.exit(f"fpl: {error}")

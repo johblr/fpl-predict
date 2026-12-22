@@ -33,8 +33,8 @@ class Client:
         retry = Retry(total=4, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
         self.session.mount("https://", HTTPAdapter(max_retries=retry))
 
-    def bootstrap(self) -> dict:
-        return self._cached(BOOTSTRAP, HOUR)
+    def bootstrap(self, max_age: float = HOUR) -> dict:
+        return self._cached(BOOTSTRAP, max_age)
 
     def fixtures(self) -> list:
         return self._cached("fixtures/", HOUR)
