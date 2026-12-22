@@ -76,14 +76,21 @@ This sends the plan about 3 hours before each deadline. To change that, edit `HO
 
 After the plan is sent, it checks FPL's injury news every 30 minutes until the deadline. If the news changes for a player in the plan, you get an alert. When FPL links to a new club page, the alert quotes the first sentence that seems to be about the player's fitness. The matching is simple and can pick the wrong sentence, so quotes never change the plan. The plan is not worked out again either: run `fpl plan` if the news matters.
 
-1. On the Fedora machine, run `sudo dnf install uv`.
-2. From the machine that has the project, copy it over. This includes the saved injury history, but not the login:
+1. Install the tools and sign in to GitHub, because the repository is private:
 
    ```bash
-   rsync -av --exclude .venv --exclude .env --exclude 'data/token*' --exclude data/notified.json ./ YOUR-FEDORA-HOST:fpl-predict/
+   sudo dnf install uv gh
+   gh auth login
    ```
 
-3. On the Fedora machine, in `~/fpl-predict`, create `.env` as in Setup. Use the same IDs and `NTFY_TOPIC`, but a **new** refresh token from a separate login.
+2. Clone into your home folder. The timer expects the project in `~/fpl-predict`:
+
+   ```bash
+   gh repo clone johblr/fpl-predict ~/fpl-predict
+   cd ~/fpl-predict
+   ```
+
+3. Create `.env` as in Setup. If you also run this on another machine, use the same IDs and `NTFY_TOPIC`, but a **new** refresh token from a separate login.
 4. Check it with `uv run --env-file .env fpl plan`, then start the timer:
 
    ```bash
@@ -95,6 +102,8 @@ After the plan is sent, it checks FPL's injury news every 30 minutes until the d
    ```
 
 `systemctl --user list-timers fpl.timer` shows the next check, and `journalctl --user -u fpl.service` shows the logs.
+
+To update, run `git pull` in `~/fpl-predict`. If files in `deploy/` changed, repeat the `cp` and `daemon-reload` commands.
 
 ## Data
 
