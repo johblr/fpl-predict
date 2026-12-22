@@ -1,17 +1,20 @@
-"""Command line: `fpl sync` and `fpl status`."""
+"""Command line: `fpl sync`, `status`, `predict` and `backtest`."""
 
 import argparse
 import os
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
 
+from fpl import data, model
 from fpl.api import Client
 from fpl.auth import AuthError
+from fpl.backtest import backtest
 
 DATA_DIR = Path(__file__).parent.parent / "data"
+HORIZON = 6
 
 
 def chips_left(chips: list, used: list, gameweek: int) -> list:
@@ -88,10 +91,68 @@ def status(client: Client, entry_id: int | None) -> None:
             print(f"  {chip['name']} (GW{chip['start_event']}-{chip['stop_event']})")
 
 
+def predictions(client: Client) -> dict:
+    """{player: {gameweek: points}} for the next HORIZON gameweeks."""
+    boot = client.bootstrap()
+    events = [e for e in boot["events"] if not e["finished"] and not e["is_current"]][:HORIZON]
+    if not events:
+        sys.exit("fpl: no gameweeks left this season")
+    gws = [e["id"] for e in events]
+    fixtures = [
+        {"gw": f["event"], "home": f["team_h"], "away": f["team_a"]}
+        for f in client.fixtures()
+        if f["event"] in gws
+    ]
+    rows, players, priors = data.current_season(client)
+    now = datetime.now(UTC)
+    available = {e["id"]: data.availability(e, events, now) for e in boot["elements"]}
+    return model.predict(
+        rows, fixtures, players, priors, boot["game_config"]["scoring"], available
+    )
+
+
+def predict(client: Client, entry_id: int | None) -> None:
+    expected = predictions(client)
+    boot = client.bootstrap()
+    players = {p["id"]: p for p in boot["elements"]}
+    teams = {t["id"]: t["short_name"] for t in boot["teams"]}
+    gws = sorted(next(iter(expected.values())))
+    header = "".join(f"{f'GW{gw}':>6}" for gw in gws)
+    for number, position in data.POSITIONS.items():
+        print(f"{position:<25} price{header} total")
+        group = [p for p in expected if players[p]["element_type"] == number]
+        for p in sorted(group, key=lambda p: -sum(expected[p].values()))[:10]:
+            player, by_gw = players[p], expected[p]
+            print(
+                f"  {player['web_name'][:18]:<19}{teams[player['team']]} "
+                f"{player['now_cost'] / 10:5.1f}"
+                + "".join(f"{by_gw[gw]:6.1f}" for gw in gws)
+                + f"{sum(by_gw.values()):6.1f}"
+            )
+
+
+def run_backtest(client: Client, entry_id: int | None) -> None:
+    scoring = client.bootstrap()["game_config"]["scoring"]
+    seasons = {
+        f"{data.PAST_SEASON} (used for tuning)": data.past_season(client),
+        "This season (not used for tuning)": data.current_season(client),
+    }
+    for name, season in seasons.items():
+        for horizon in (1, HORIZON):
+            print(f"{name}, points over {horizon} GW")
+            print(f"  {'':<16} error   bias   rank  top 20")
+            for method, s in backtest(*season, scoring, horizon).items():
+                print(
+                    f"  {method:<16}{s['error']:6.2f} {s['bias']:+6.2f} "
+                    f"{s['rank']:6.2f} {s['top']:7.2f}"
+                )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    parser.add_argument("command", choices=["sync", "status"])
-    command = {"sync": sync, "status": status}[parser.parse_args().command]
+    commands = {"sync": sync, "status": status, "predict": predict, "backtest": run_backtest}
+    parser.add_argument("command", choices=commands)
+    command = commands[parser.parse_args().command]
     raw_id = os.environ.get("FPL_ENTRY_ID", "").strip()
     if raw_id and not raw_id.isdecimal():
         sys.exit("fpl: FPL_ENTRY_ID must be a number")

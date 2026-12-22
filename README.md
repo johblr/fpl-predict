@@ -13,6 +13,8 @@ A Fantasy Premier League assistant. It is read-only so far: it fetches and store
 ```bash
 uv run --env-file .env fpl sync     # fetch everything; about 3 minutes the first time
 uv run --env-file .env fpl status   # next deadline, squad, bank and chips left
+uv run --env-file .env fpl predict  # best players over the next 6 gameweeks; run sync first
+uv run --env-file .env fpl backtest # how good the predictions have been
 uv run pytest
 ```
 
@@ -30,6 +32,21 @@ The token can change your team, so treat it like a password.
 
 Each machine needs its own login: a refresh token works once, and the replacement is saved only on the machine that used it.
 If FPL rejects the token, repeat these steps. If it rejects a fresh one too, compare the ID at the end of the `oidc.user:` key with `CLIENT_ID` in `fpl/auth.py`; FPL has changed it before.
+
+## Points model
+
+`fpl/model.py` estimates minutes, then uses Poisson rates for goals, assists, clean sheets, saves and defensive points. To swap it, replace `predict()` and keep its inputs and output.
+
+`fpl backtest` predicts each past gameweek from earlier results only, and compares the model with two simple methods:
+
+- **error**: typical miss in points (lower is better)
+- **bias**: average over- or under-prediction (closer to 0 is better)
+- **rank**: how well players are put in order (1 is perfect, 0 is random)
+- **top 20**: average points scored by each method's 20 favourite players
+
+Past injury news is not available, so the backtest sometimes backs players who were known to be out. Live predictions do use it.
+
+The first run downloads last season's results from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League) into `data/`.
 
 ## Data
 
