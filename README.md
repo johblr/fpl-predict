@@ -58,7 +58,7 @@ The settings at the top of `fpl/optimiser.py` are judgement calls, not fitted to
 
 What rivals own does not change expected points, but it changes how far you can move against them. Set `FPL_LEAGUE_ID` in `.env` (the number in the league page's address) to compare with one classic league, up to its top 50. Without it, the comparison is with the 50 managers around your overall rank. Captains count twice, so 175% means the average rival gets 1.75 times that player's points.
 
-`--caution` sets how much that matters. By default it is 0 (just score the most points) when you are behind in your league, and 0.05 (protect the lead) otherwise. Higher follows the crowd, and negative values gamble on unpopular players.
+`--caution` sets how much that matters. The default, 0.01, only settles close calls in favour of players your rivals own. 0 ignores them and just scores the most points, higher follows them more, and negative values gamble on unpopular players. Phone messages always use the default, which is `CAUTION` in `fpl/optimiser.py`.
 
 It assumes prices stay as they are, and it cannot run while a free hit is active.
 

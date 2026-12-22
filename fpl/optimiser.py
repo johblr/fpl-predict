@@ -18,8 +18,9 @@ DECAY = 0.9  # each gameweek counts this much of the one before
 BENCH_WEIGHT = {"keeper": 0.03, 1: 0.2, 2: 0.1, 3: 0.05}  # rough chance each one comes on
 FREE_TRANSFER_VALUE = 1.0  # points a transfer must be worth, else save it
 # How much to give up to avoid falling behind similar managers. 0 ignores ownership, above 0
-# favours popular players, below 0 favours unpopular ones to chase rank.
-CAUTION = 0.05
+# favours popular players, below 0 favours unpopular ones to chase rank. Kept small so that it
+# only settles close calls: more made gaining league places less likely (simulated at 2026-27 GW17).
+CAUTION = 0.01
 VARIANCE = 3.0  # a player's points variance is about 3x their expected points (2026-27, GW1-16)
 # Points a chip must add before spending it, while it can still be used after the horizon.
 MIN_GAIN = {"wildcard": 15, "freehit": 15, "bboost": 12, "3xc": 8}

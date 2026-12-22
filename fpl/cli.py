@@ -147,12 +147,6 @@ def run_backtest(client: Client, entry_id: int | None) -> None:
                 )
 
 
-def default_caution(total: int, managers: list, league_id: int | None) -> float:
-    """Protect a lead, but when chasing a league just score the most points."""
-    behind = any(m["total"] > total for m in managers)
-    return 0.0 if league_id and behind else CAUTION
-
-
 @dataclass
 class Advice:
     best: Plan
@@ -171,7 +165,7 @@ class Advice:
 
 
 def advise(
-    client: Client, entry_id: int | None, league_id: int | None, caution: float | None = None
+    client: Client, entry_id: int | None, league_id: int | None, caution: float = CAUTION
 ) -> Advice:
     if not entry_id:
         raise RuntimeError("planning needs FPL_ENTRY_ID in .env")
@@ -201,8 +195,6 @@ def advise(
         free = max(0, free - money["made"])
     managers, ownership = data.rivals(client, entry_id, league_id)
     total = client.entry_history(entry_id)["current"][-1]["total_points"]
-    if caution is None:
-        caution = default_caution(total, managers, league_id)
     other = 0.0 if caution else CAUTION
     args = {
         "expected": expected,
@@ -234,7 +226,7 @@ def advise(
 
 
 def plan(
-    client: Client, entry_id: int | None, league_id: int | None = None, caution: float | None = None
+    client: Client, entry_id: int | None, league_id: int | None = None, caution: float = CAUTION
 ) -> None:
     print("Working out the best plan, which can take a minute or two...", flush=True)
     advice = advise(client, entry_id, league_id, caution)
@@ -351,8 +343,9 @@ def main() -> None:
     parser.add_argument(
         "--caution",
         type=float,
-        help="plan only: 0 ignores rivals, higher protects a lead, negative gambles to catch up; "
-        "default: 0 when behind in FPL_LEAGUE_ID, otherwise %g" % CAUTION,
+        default=CAUTION,
+        help="plan only: how much rivals' players count. 0 ignores them, higher follows them, "
+        "negative gambles against them; default: %(default)s",
     )
     parser.add_argument(
         "--if-due",
@@ -361,7 +354,7 @@ def main() -> None:
     )
     parser.add_argument("--test", action="store_true", help="notify only: send a test message")
     options = parser.parse_args()
-    if options.caution is not None and not -0.2 <= options.caution <= 0.3:
+    if not -0.2 <= options.caution <= 0.3:
         parser.error("--caution must be between -0.2 and 0.3")
     command = commands[options.command]
     ids = {}
