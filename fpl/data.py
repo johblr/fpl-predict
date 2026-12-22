@@ -15,6 +15,7 @@ STATS = [
     "own_goals", "penalties_saved", "penalties_missed", "yellow_cards", "red_cards", "saves",
     "bonus", "defensive_contribution", "expected_goals", "expected_assists", "total_points",
 ]  # fmt: skip
+OVERALL_LEAGUE = 314
 PAST_SEASON = "2025-26"
 PAST_URL = (
     "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/"
@@ -95,23 +96,35 @@ def past_season(client: Client) -> tuple[list[dict], dict, dict]:
     return rows, players, priors
 
 
-def rival_ownership(client: Client, entry_id: int) -> dict[int, float]:
-    """Effective ownership among the 50 managers around this team's overall rank.
+def settled_picks(client: Client, entry_id: int, gw: int) -> tuple[int, dict]:
+    """(gameweek, picks) for the latest permanent squad: a free hit squad was temporary."""
+    team = client.entry_picks(entry_id, gw)
+    if team["active_chip"] == "freehit" and gw > 1:
+        gw -= 1
+        team = client.entry_picks(entry_id, gw)
+    return gw, team
 
-    1.0 means the average rival starts the player; captains count twice. Overall
-    ownership is misleading here because it includes millions of abandoned teams.
+
+def rivals(client: Client, entry_id: int, league_id: int | None) -> tuple[list[dict], dict]:
+    """The managers to compare with, and their average holding of each player.
+
+    They are the top 50 of `league_id`, or without one the 50 around this team's
+    overall rank. A holding of 1.0 means every rival starts the player; captains count
+    twice. FPL's own ownership figures include millions of abandoned teams.
     """
     latest = client.entry_history(entry_id)["current"][-1]
-    page = (latest["overall_rank"] - 1) // 50 + 1
-    rivals = [r["entry"] for r in client.overall_standings(page)["standings"]["results"]]
-    rivals = [r for r in rivals if r != entry_id]
-    total = defaultdict(float)
-    for rival in rivals:
-        for pick in client.entry_picks(rival, latest["event"])["picks"]:
+    if league_id:
+        table = client.league(league_id)
+    else:
+        table = client.league(OVERALL_LEAGUE, (latest["overall_rank"] - 1) // 50 + 1)
+    managers = [r for r in table["standings"]["results"] if r["entry"] != entry_id]
+    held = defaultdict(float)
+    for manager in managers:
+        for pick in settled_picks(client, manager["entry"], latest["event"])[1]["picks"]:
             # Cap at 2 and skip the bench, so last week's chips do not distort it.
             if pick["position"] <= 11:
-                total[pick["element"]] += min(pick["multiplier"], 2) / len(rivals)
-    return dict(total)
+                held[pick["element"]] += min(pick["multiplier"], 2) / len(managers)
+    return managers, dict(held)
 
 
 def availability(element: dict, gws: list[dict], now: datetime) -> dict[int, float]:

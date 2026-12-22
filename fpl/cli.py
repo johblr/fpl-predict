@@ -64,11 +64,7 @@ def status(client: Client, entry_id: int | None) -> None:
             if chip["status_for_entry"] == "active":
                 print(f"Chip active for this deadline: {chip['name']}")
     elif current:
-        gameweek = current
-        team = client.entry_picks(entry_id, gameweek)
-        if team["active_chip"] == "freehit" and gameweek > 1:  # that squad was temporary
-            gameweek -= 1
-            team = client.entry_picks(entry_id, gameweek)
+        gameweek, team = data.settled_picks(client, entry_id, current)
         bank, picks = team["entry_history"]["bank"], team["picks"]
         print(f"Squad: as of the GW{gameweek} deadline (no login, later transfers not shown)")
     else:
@@ -150,7 +146,15 @@ def run_backtest(client: Client, entry_id: int | None) -> None:
                 )
 
 
-def plan(client: Client, entry_id: int | None, caution: float = CAUTION) -> None:
+def default_caution(total: int, managers: list, league_id: int | None) -> float:
+    """Protect a lead, but when chasing a league just score the most points."""
+    behind = any(m["total"] > total for m in managers)
+    return 0.0 if league_id and behind else CAUTION
+
+
+def plan(
+    client: Client, entry_id: int | None, league_id: int | None = None, caution: float | None = None
+) -> None:
     if not entry_id:
         sys.exit("fpl: plan needs FPL_ENTRY_ID in .env")
     team = client.my_team(entry_id)
@@ -177,7 +181,11 @@ def plan(client: Client, entry_id: int | None, caution: float = CAUTION) -> None
     free = 1 if money["limit"] is None else money["limit"]
     if active != "wildcard":  # a wildcard keeps the saved ones, however many moves it makes
         free = max(0, free - money["made"])
-    ownership = data.rival_ownership(client, entry_id)
+    managers, ownership = data.rivals(client, entry_id, league_id)
+    total = client.entry_history(entry_id)["current"][-1]["total_points"]
+    if caution is None:
+        caution = default_caution(total, managers, league_id)
+    other = 0.0 if caution else CAUTION
     args = {
         "expected": expected,
         "players": players,
@@ -198,10 +206,10 @@ def plan(client: Client, entry_id: int | None, caution: float = CAUTION) -> None
                 {"chips": chips},
                 {"chips": forced, "transfers": False},
                 {"chips": forced},
-                {"chips": chips, "caution": 0},
+                {"chips": chips, "caution": other},
             )
         ]
-        best, untouched, chipless, careless = [s.result() for s in solving]
+        best, untouched, chipless, alternative = [s.result() for s in solving]
 
     def names(ids):
         return ", ".join(elements[p]["web_name"] for p in ids) or "none"
@@ -224,15 +232,22 @@ def plan(client: Client, entry_id: int | None, caution: float = CAUTION) -> None
     for p in flagged:
         print(f"  Check: {elements[p]['web_name']}: {elements[p]['news']}")
 
-    print(f"\nOwnership among managers near your rank (caution {caution:g}):")
+    if league_id:
+        print("\nYour league, points compared with you:")
+        for m in managers:
+            print(f"  {m['entry_name'][:24]:<25}{m['total'] - total:+5}")
+    print(f"\nHeld by {'league rivals' if league_id else 'managers near your rank'}, on average:")
     popular = [p for p in sorted(ownership, key=ownership.get, reverse=True) if ownership[p] >= 0.4]
     for p in popular:
         held = (p in week.starters) + (p == week.captain) * (2 if week.chip == "3xc" else 1)
         print(f"  {elements[p]['web_name']:<18}{ownership[p]:5.0%}   you {held:.0%}")
-    print("  Typical weekly swing against them, and expected points over the whole plan:")
-    for label, option in (("this plan", best), ("ignoring ownership", careless)):
+    print("  Expected points over the plan, and typical weekly swing against them:")
+    for label, value, option in (("this plan", caution, best), ("alternative", other, alternative)):
         average = sum(swing(w, expected, ownership) for w in option.weeks) / len(option.weeks)
-        print(f"    {label:<20}+/-{average:.0f}, {option.points:.1f} points")
+        print(
+            f"    {label}, caution {value:g}: {option.points:.1f} points, +/-{average:.0f}, "
+            f"captain {names([option.weeks[0].captain])}"
+        )
 
     print("\nOutline after that (will change as news comes in):")
     for w in best.weeks[1:]:
@@ -262,19 +277,24 @@ def main() -> None:
     parser.add_argument(
         "--caution",
         type=float,
-        default=CAUTION,
-        help="plan only: 0 ignores ownership, higher protects your rank, negative chases it",
+        help="plan only: 0 ignores rivals, higher protects a lead, negative gambles to catch up; "
+        "default: 0 when behind in FPL_LEAGUE_ID, otherwise %g" % CAUTION,
     )
     options = parser.parse_args()
-    if not -0.2 <= options.caution <= 0.3:
+    if options.caution is not None and not -0.2 <= options.caution <= 0.3:
         parser.error("--caution must be between -0.2 and 0.3")
     command = commands[options.command]
-    extra = {"caution": options.caution} if command is plan else {}
-    raw_id = os.environ.get("FPL_ENTRY_ID", "").strip()
-    if raw_id and not raw_id.isdecimal():
-        sys.exit("fpl: FPL_ENTRY_ID must be a number")
+    ids = {}
+    for name in ("FPL_ENTRY_ID", "FPL_LEAGUE_ID"):
+        raw = os.environ.get(name, "").strip()
+        if raw and not raw.isdecimal():
+            sys.exit(f"fpl: {name} must be a number")
+        ids[name] = int(raw) if raw else None
+    extra = {}
+    if command is plan:
+        extra = {"league_id": ids["FPL_LEAGUE_ID"], "caution": options.caution}
     try:
         client = Client(DATA_DIR, os.environ.get("FPL_REFRESH_TOKEN", "").strip())
-        command(client, int(raw_id) if raw_id else None, **extra)
+        command(client, ids["FPL_ENTRY_ID"], **extra)
     except (AuthError, requests.RequestException) as error:
         sys.exit(f"fpl: {error}")

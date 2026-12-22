@@ -65,22 +65,37 @@ def test_current_season_ignores_matches_not_yet_played():
     assert priors.keys() == {1} and priors[1]["minutes"] == 1  # last season, not the one before
 
 
-def test_rival_ownership_counts_captains_twice_and_ignores_chips():
-    def pick(element, position, multiplier):
-        return {"element": element, "position": position, "multiplier": multiplier}
+class Rivals:
+    """Two rivals and this team (99). Rival 2 free-hit in GW16, so GW15 is their real squad."""
 
-    class Client:
-        def entry_history(self, entry):
-            return {"current": [{"event": 16, "overall_rank": 101}]}
+    def entry_history(self, entry):
+        return {"current": [{"event": 16, "overall_rank": 101}]}
 
-        def overall_standings(self, page):
-            assert page == 3  # ranks 101 to 150
-            return {"standings": {"results": [{"entry": e} for e in (1, 2, 99)]}}
+    def league(self, league_id, page=1):
+        self.asked = league_id, page
+        return {"standings": {"results": [{"entry": e} for e in (1, 2, 99)]}}
 
-        def entry_picks(self, entry, gameweek):
-            assert entry != 99 and gameweek == 16  # 99 is this team
-            triple = [pick(10, 1, 3), pick(11, 2, 1)]
-            boost = [pick(10, 1, 2), pick(12, 12, 1)]
-            return {"picks": triple if entry == 1 else boost}
+    def entry_picks(self, entry, gw):
+        def pick(element, position, multiplier):
+            return {"element": element, "position": position, "multiplier": multiplier}
 
-    assert data.rival_ownership(Client(), 99) == {10: 2.0, 11: 0.5}
+        assert entry != 99
+        return {
+            (1, 16): {"active_chip": "3xc", "picks": [pick(10, 1, 3), pick(11, 2, 1)]},
+            (2, 16): {"active_chip": "freehit", "picks": [pick(77, 1, 2)]},
+            (2, 15): {"active_chip": None, "picks": [pick(10, 1, 2), pick(12, 12, 0)]},
+        }[entry, gw]
+
+
+def test_rivals_come_from_the_league_with_chips_undone():
+    client = Rivals()
+    managers, held = data.rivals(client, 99, 5)
+    assert client.asked == (5, 1)
+    assert [m["entry"] for m in managers] == [1, 2]
+    assert held == {10: 2.0, 11: 0.5}
+
+
+def test_rivals_default_to_managers_near_overall_rank():
+    client = Rivals()
+    data.rivals(client, 99, None)
+    assert client.asked == (data.OVERALL_LEAGUE, 3)  # ranks 101 to 150
