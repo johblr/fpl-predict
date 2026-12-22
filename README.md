@@ -83,11 +83,11 @@ After the plan is sent, it checks FPL's injury news every 30 minutes until the d
    gh auth login
    ```
 
-2. Clone into your home folder. The timer expects the project in `~/fpl-predict`:
+2. Clone it. The timer expects the project in `~/repos/fpl-predict`:
 
    ```bash
-   gh repo clone johblr/fpl-predict ~/fpl-predict
-   cd ~/fpl-predict
+   gh repo clone johblr/fpl-predict ~/repos/fpl-predict
+   cd ~/repos/fpl-predict
    ```
 
 3. Create `.env` as in Setup. If you also run this on another machine, use the same IDs and `NTFY_TOPIC`, but a **new** refresh token from a separate login.
@@ -103,7 +103,7 @@ After the plan is sent, it checks FPL's injury news every 30 minutes until the d
 
 `systemctl --user list-timers fpl.timer` shows the next check, and `journalctl --user -u fpl.service` shows the logs.
 
-To update, run `git pull` in `~/fpl-predict`. If files in `deploy/` changed, repeat the `cp` and `daemon-reload` commands.
+To update, run `git pull` in `~/repos/fpl-predict`. If files in `deploy/` changed, repeat the `cp` and `daemon-reload` commands.
 
 ## Data
 

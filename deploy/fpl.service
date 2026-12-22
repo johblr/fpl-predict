@@ -3,7 +3,7 @@ Description=Send the FPL plan if a deadline is near
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/fpl-predict
+WorkingDirectory=%h/repos/fpl-predict
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 ExecStart=/usr/bin/env uv run --frozen --no-dev --env-file .env fpl notify --if-due
 TimeoutStartSec=20min
