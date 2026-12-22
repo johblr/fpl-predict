@@ -46,7 +46,11 @@ class Client:
         return self._cached(f"entry/{entry_id}/history/", HOUR)
 
     def entry_picks(self, entry_id: int, gameweek: int) -> dict:
-        return self._cached(f"entry/{entry_id}/event/{gameweek}/picks/", HOUR)
+        return self._cached(f"entry/{entry_id}/event/{gameweek}/picks/", 12 * HOUR)
+
+    def overall_standings(self, page: int) -> dict:
+        """50 managers per page, in order of overall rank."""
+        return self._cached(f"leagues-classic/314/standings/?page_standings={page}", 12 * HOUR)
 
     def my_team(self, entry_id: int) -> dict:
         """The live squad. Never cached: it is private and changes with each transfer."""

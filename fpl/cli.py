@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fpl import data, model
 from fpl.api import Client
 from fpl.auth import AuthError
 from fpl.backtest import backtest
-from fpl.optimiser import optimise
+from fpl.optimiser import CAUTION, optimise, swing
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 HORIZON = 6
@@ -149,7 +150,7 @@ def run_backtest(client: Client, entry_id: int | None) -> None:
                 )
 
 
-def plan(client: Client, entry_id: int | None) -> None:
+def plan(client: Client, entry_id: int | None, caution: float = CAUTION) -> None:
     if not entry_id:
         sys.exit("fpl: plan needs FPL_ENTRY_ID in .env")
     team = client.my_team(entry_id)
@@ -176,6 +177,7 @@ def plan(client: Client, entry_id: int | None) -> None:
     free = 1 if money["limit"] is None else money["limit"]
     if active != "wildcard":  # a wildcard keeps the saved ones, however many moves it makes
         free = max(0, free - money["made"])
+    ownership = data.rival_ownership(client, entry_id)
     args = {
         "expected": expected,
         "players": players,
@@ -183,12 +185,23 @@ def plan(client: Client, entry_id: int | None) -> None:
         "bank": money["bank"],
         "free": free,
         "active": active,
+        "ownership": ownership,
+        "caution": caution,
     }
     chips = chips_left(boot["chips"], used, first)
     forced = [c for c in chips if c["name"] == active and c["start_event"] <= first]
     print("Working out the best plan, which can take a minute or two...", flush=True)
-    best = optimise(**args, chips=chips)
-    untouched = optimise(**args, chips=forced, transfers=False)
+    with ProcessPoolExecutor(3) as pool:
+        solving = [
+            pool.submit(optimise, **args | change)
+            for change in (
+                {"chips": chips},
+                {"chips": forced, "transfers": False},
+                {"chips": forced},
+                {"chips": chips, "caution": 0},
+            )
+        ]
+        best, untouched, chipless, careless = [s.result() for s in solving]
 
     def names(ids):
         return ", ".join(elements[p]["web_name"] for p in ids) or "none"
@@ -211,6 +224,16 @@ def plan(client: Client, entry_id: int | None) -> None:
     for p in flagged:
         print(f"  Check: {elements[p]['web_name']}: {elements[p]['news']}")
 
+    print(f"\nOwnership among managers near your rank (caution {caution:g}):")
+    popular = [p for p in sorted(ownership, key=ownership.get, reverse=True) if ownership[p] >= 0.4]
+    for p in popular:
+        held = (p in week.starters) + (p == week.captain) * (2 if week.chip == "3xc" else 1)
+        print(f"  {elements[p]['web_name']:<18}{ownership[p]:5.0%}   you {held:.0%}")
+    print("  Typical weekly swing against them, and expected points over the whole plan:")
+    for label, option in (("this plan", best), ("ignoring ownership", careless)):
+        average = sum(swing(w, expected, ownership) for w in option.weeks) / len(option.weeks)
+        print(f"    {label:<20}+/-{average:.0f}, {option.points:.1f} points")
+
     print("\nOutline after that (will change as news comes in):")
     for w in best.weeks[1:]:
         print(
@@ -221,7 +244,7 @@ def plan(client: Client, entry_id: int | None) -> None:
     print(f"\nOver {len(best.weeks)} gameweeks: {best.points:.1f} points")
     print(f"Current squad untouched: {untouched.points:.1f} points")
     if any(w.chip and w.chip != active for w in best.weeks):
-        print(f"Same without spending more chips: {optimise(**args, chips=forced).points:.1f} points")
+        print(f"Same without spending more chips: {chipless.points:.1f} points")
     if best.gap > 0.1:
         print(f"Time ran out: a better plan might exist, by at most {best.gap:.1f} points")
 
@@ -236,12 +259,22 @@ def main() -> None:
         "plan": plan,
     }
     parser.add_argument("command", choices=commands)
-    command = commands[parser.parse_args().command]
+    parser.add_argument(
+        "--caution",
+        type=float,
+        default=CAUTION,
+        help="plan only: 0 ignores ownership, higher protects your rank, negative chases it",
+    )
+    options = parser.parse_args()
+    if not -0.2 <= options.caution <= 0.3:
+        parser.error("--caution must be between -0.2 and 0.3")
+    command = commands[options.command]
+    extra = {"caution": options.caution} if command is plan else {}
     raw_id = os.environ.get("FPL_ENTRY_ID", "").strip()
     if raw_id and not raw_id.isdecimal():
         sys.exit("fpl: FPL_ENTRY_ID must be a number")
     try:
         client = Client(DATA_DIR, os.environ.get("FPL_REFRESH_TOKEN", "").strip())
-        command(client, int(raw_id) if raw_id else None)
+        command(client, int(raw_id) if raw_id else None, **extra)
     except (AuthError, requests.RequestException) as error:
         sys.exit(f"fpl: {error}")

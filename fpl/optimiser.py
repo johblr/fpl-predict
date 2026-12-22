@@ -5,6 +5,7 @@ Prices are in tenths of a million, as FPL gives them, and assumed not to change.
 
 from collections import Counter
 from dataclasses import dataclass
+from functools import partial
 
 import pulp
 
@@ -16,6 +17,10 @@ HIT = 4
 DECAY = 0.9  # each gameweek counts this much of the one before
 BENCH_WEIGHT = {"keeper": 0.03, 1: 0.2, 2: 0.1, 3: 0.05}  # rough chance each one comes on
 FREE_TRANSFER_VALUE = 1.0  # points a transfer must be worth, else save it
+# How much to give up to avoid falling behind similar managers. 0 ignores ownership, above 0
+# favours popular players, below 0 favours unpopular ones to chase rank.
+CAUTION = 0.05
+VARIANCE = 3.0  # a player's points variance is about 3x their expected points (2026-27, GW1-16)
 # Points a chip must add before spending it, while it can still be used after the horizon.
 MIN_GAIN = {"wildcard": 15, "freehit": 15, "bboost": 12, "3xc": 8}
 
@@ -45,9 +50,36 @@ class Plan:
         return sum(w.points for w in self.weeks)
 
 
-def candidates(expected, players, squad, gws):
+def worth(ownership, caution, player, copies):
+    """Value of the nth copy of a player's points: 1 starts them, 2 captains, 3 triples.
+
+    Holding m copies when rivals hold e on average moves you against them by
+    (m - e) x points, with variance (m - e)^2 x VARIANCE x expected points. Going from
+    m - 1 to m copies therefore adds (2m - 1 - 2e) units of risk, which is negative,
+    a saving, for popular players. `caution` is the price of a unit, VARIANCE included.
+    """
+    return 1 - caution * (2 * copies - 1 - 2 * ownership.get(player, 0))
+
+
+def swing(week, expected, ownership):
+    """Typical gap (standard deviation) in one week between this line-up and rivals.
+
+    shortcut: treats players as independent, so it understates several from one club.
+    """
+    copies = Counter(week.starters + (week.bench if week.chip == "bboost" else []))
+    copies[week.captain] += 2 if week.chip == "3xc" else 1
+    return (
+        sum(
+            (copies[p] - ownership.get(p, 0)) ** 2 * VARIANCE * max(0, by_gw[week.gw])
+            for p, by_gw in expected.items()
+        )
+        ** 0.5
+    )
+
+
+def candidates(expected, players, squad, gws, ownership):
     """Drop players no sensible plan would buy, which makes solving several times faster."""
-    keep = set(squad)
+    keep = set(squad) | {p for p, e in ownership.items() if e > 0.2 and players[p]["buyable"]}
     total = {p: sum(by_gw.values()) for p, by_gw in expected.items()}
     for position in SQUAD:
         group = [
@@ -93,7 +125,7 @@ def _add_lineup_rules(problem, starts, captain, pool, players, playing):
         problem += count <= high * playing
 
 
-def _free_hit(expected, players, squad, bank, pool, gw):
+def _free_hit(expected, players, squad, bank, pool, gw, value):
     """Best one-week squad. Money is the same in any week, since prices are held fixed."""
     problem = pulp.LpProblem("free_hit", pulp.LpMaximize)
     chosen, starts, captain = (
@@ -109,14 +141,26 @@ def _free_hit(expected, players, squad, bank, pool, gw):
         problem += starts[p] <= chosen[p]
         problem += captain[p] <= starts[p]
     problem += pulp.lpSum(
-        expected[p][gw] * (0.9 * starts[p] + 0.1 * chosen[p] + captain[p]) for p in pool
+        expected[p][gw]
+        * ((value(p, 1) - 0.1) * starts[p] + 0.1 * chosen[p] + value(p, 2) * captain[p])
+        for p in pool
     )
     _solve(problem, 20)
     return [p for p in pool if chosen[p].value() > 0.5], [p for p in pool if starts[p].value() > 0.5]
 
 
 def optimise(
-    expected, players, squad, bank, free, chips, active=None, transfers=True, time_limit=60
+    expected,
+    players,
+    squad,
+    bank,
+    free,
+    chips,
+    active=None,
+    transfers=True,
+    ownership=None,
+    caution=0.0,
+    time_limit=60,
 ):
     """Best plan for the gameweeks in `expected`.
 
@@ -127,9 +171,12 @@ def optimise(
     chips: unplayed chips, [{"name", "start_event", "stop_event"}]
     active: name of a chip already switched on for the first gameweek
     transfers: False to see what the current squad would score untouched
+    ownership: {player: average copies held by rivals}, used when `caution` is not 0
     """
+    ownership = ownership or {}
+    value = partial(worth, ownership, caution)
     gws = sorted(next(iter(expected.values())))
-    pool = candidates(expected, players, squad, gws)
+    pool = candidates(expected, players, squad, gws, ownership)
     problem = pulp.LpProblem("fpl", pulp.LpMaximize)
 
     def per_week(name, cat="Binary", low=None, up=None):
@@ -216,17 +263,20 @@ def optimise(
         points = pulp.lpSum(
             expected[p][gw]
             * (
-                start[p][gw]
-                + captain[p][gw]
-                + tripled[p][gw]
-                + boosted[p][gw]
+                value(p, 1) * (start[p][gw] + boosted[p][gw])
+                + value(p, 2) * captain[p][gw]
+                + value(p, 3) * tripled[p][gw]
                 + pulp.lpSum(w * benched[place][p][gw] for place, w in BENCH_WEIGHT.items())
             )
             for p in pool
         )
         if any(c["name"] == "freehit" and c["start_event"] <= gw <= c["stop_event"] for c in chips):
-            free_hits[gw] = _free_hit(expected, players, squad, bank, pool, gw)
-            points += _lineup(expected, players, *free_hits[gw], gw)["points"] * freehit
+            free_hits[gw] = _free_hit(expected, players, squad, bank, pool, gw, value)
+            lineup = _lineup(expected, players, *free_hits[gw], gw, value)
+            points += freehit * (
+                sum(expected[p][gw] * value(p, 1) for p in lineup["starters"])
+                + expected[lineup["captain"]][gw] * value(lineup["captain"], 2)
+            )
         cost = [
             MIN_GAIN[c["name"]] * chip[c["name"]][gw]
             for c in chips
@@ -254,7 +304,7 @@ def optimise(
                 sells=picked(sell, gw),
                 hits=round(hits[gw].value()),
                 chip=name,
-                **_lineup(expected, players, *lineup, gw, name, round(hits[gw].value())),
+                **_lineup(expected, players, *lineup, gw, value, name, round(hits[gw].value())),
             )
         )
     plan = Plan(weeks, gap)
@@ -273,11 +323,14 @@ def _carry(problem, following, saved, hits, buy, pool, gw, chip):
     problem += following <= saved - bought + hits + 1 + 15 * special
 
 
-def _lineup(expected, players, squad, starters, gw, chip=None, hits=0):
+def _lineup(expected, players, squad, starters, gw, value, chip=None, hits=0):
     def points(p):
         return expected[p][gw]
 
-    captain, vice = sorted(starters, key=points, reverse=True)[:2]
+    def armband(p):
+        return points(p) * (value(p, 2) + (value(p, 3) if chip == "3xc" else 0))
+
+    captain, vice = sorted(starters, key=armband, reverse=True)[:2]
     bench = sorted(
         set(squad) - set(starters), key=lambda p: (players[p]["position"] != "GKP", -points(p))
     )

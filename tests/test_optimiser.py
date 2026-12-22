@@ -2,7 +2,7 @@ from itertools import count
 
 import pytest
 
-from fpl.optimiser import SQUAD, check, optimise
+from fpl.optimiser import SQUAD, check, optimise, swing, worth
 
 WHOLE_SEASON = {"start_event": 1, "stop_event": 38}
 
@@ -136,3 +136,32 @@ def test_check_rejects_an_illegal_plan():
     plan.weeks[0].chip = "3xc"
     with pytest.raises(RuntimeError, match="3xc not available"):
         check(plan, *args, 0, 1, [])
+
+
+def test_worth_matches_the_change_in_squared_exposure():
+    for owned in (0, 0.5, 1.78):
+        for copies in (1, 2, 3):
+            risk = (copies - owned) ** 2 - (copies - 1 - owned) ** 2
+            assert worth({7: owned}, 0.1, 7, copies) == pytest.approx(1 - 0.1 * risk)
+
+
+def test_caution_keeps_a_popular_player_a_slightly_better_one_would_replace():
+    game = Game(gws=(1,))
+    popular = next(p for p in game.squad if game.players[p]["position"] == "FWD")
+    game.expected[popular][1] = 5.0
+    better = game.add("FWD", 5.2, price=100)  # affordable only by selling the popular one
+    game.squad[popular] = 100
+    rivals = {popular: 1.8}
+    assert game.solve(ownership=rivals).weeks[0].buys == []  # not worth a transfer at 0.2
+    game.expected[better][1] = 7.0
+    ignoring = game.solve(ownership=rivals).weeks[0]
+    cautious = game.solve(ownership=rivals, caution=0.2).weeks[0]
+    assert ignoring.buys == [better] and ignoring.captain == better
+    assert cautious.buys == [] and cautious.captain == popular
+    assert swing(cautious, game.expected, rivals) < swing(ignoring, game.expected, rivals)
+
+
+def test_ownership_changes_nothing_without_caution():
+    game = Game(gws=(1,))
+    game.add("MID", 9)
+    assert game.solve(ownership={1: 1.8}).weeks == game.solve().weeks

@@ -63,3 +63,24 @@ def test_current_season_ignores_matches_not_yet_played():
     assert {r["fixture"] for r in rows} == {1}
     assert players[2] == {"position": "FWD", "team": 8}
     assert priors.keys() == {1} and priors[1]["minutes"] == 1  # last season, not the one before
+
+
+def test_rival_ownership_counts_captains_twice_and_ignores_chips():
+    def pick(element, position, multiplier):
+        return {"element": element, "position": position, "multiplier": multiplier}
+
+    class Client:
+        def entry_history(self, entry):
+            return {"current": [{"event": 16, "overall_rank": 101}]}
+
+        def overall_standings(self, page):
+            assert page == 3  # ranks 101 to 150
+            return {"standings": {"results": [{"entry": e} for e in (1, 2, 99)]}}
+
+        def entry_picks(self, entry, gameweek):
+            assert entry != 99 and gameweek == 16  # 99 is this team
+            triple = [pick(10, 1, 3), pick(11, 2, 1)]
+            boost = [pick(10, 1, 2), pick(12, 12, 1)]
+            return {"picks": triple if entry == 1 else boost}
+
+    assert data.rival_ownership(Client(), 99) == {10: 2.0, 11: 0.5}

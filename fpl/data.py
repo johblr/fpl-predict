@@ -2,6 +2,7 @@
 
 import csv
 import re
+from collections import defaultdict
 from datetime import datetime
 
 import requests
@@ -92,6 +93,25 @@ def past_season(client: Client) -> tuple[list[dict], dict, dict]:
             if h["season_name"] == before:
                 priors[player] = _totals(h)
     return rows, players, priors
+
+
+def rival_ownership(client: Client, entry_id: int) -> dict[int, float]:
+    """Effective ownership among the 50 managers around this team's overall rank.
+
+    1.0 means the average rival starts the player; captains count twice. Overall
+    ownership is misleading here because it includes millions of abandoned teams.
+    """
+    latest = client.entry_history(entry_id)["current"][-1]
+    page = (latest["overall_rank"] - 1) // 50 + 1
+    rivals = [r["entry"] for r in client.overall_standings(page)["standings"]["results"]]
+    rivals = [r for r in rivals if r != entry_id]
+    total = defaultdict(float)
+    for rival in rivals:
+        for pick in client.entry_picks(rival, latest["event"])["picks"]:
+            # Cap at 2 and skip the bench, so last week's chips do not distort it.
+            if pick["position"] <= 11:
+                total[pick["element"]] += min(pick["multiplier"], 2) / len(rivals)
+    return dict(total)
 
 
 def availability(element: dict, gws: list[dict], now: datetime) -> dict[int, float]:

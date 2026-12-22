@@ -55,6 +55,8 @@ The first run downloads last season's results from [vaastav/Fantasy-Premier-Leag
 
 The settings at the top of `fpl/optimiser.py` are judgement calls, not fitted to data. `MIN_GAIN` matters most: it is how many points a chip must add before the plan spends it early. Raise it to hold chips for longer.
 
+Ownership does not change expected points, but it changes how far your rank can move. `fpl plan` samples the 50 managers around your overall rank and counts captains twice, so 168% means the average rival gets 1.68 times that player's points. `--caution` sets how much that matters: 0 ignores it, 0.05 is the default, higher follows the crowd, and negative values back unpopular players to chase rank.
+
 It assumes prices stay as they are, and it cannot run while a free hit is active.
 
 ## Data
