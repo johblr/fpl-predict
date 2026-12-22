@@ -15,6 +15,7 @@ uv run --env-file .env fpl sync     # fetch everything; about 3 minutes the firs
 uv run --env-file .env fpl status   # next deadline, squad, bank and chips left
 uv run --env-file .env fpl predict  # best players over the next 6 gameweeks; run sync first
 uv run --env-file .env fpl backtest # how good the predictions have been
+uv run --env-file .env fpl plan     # recommended transfers, line-up and chip; needs a login
 uv run pytest
 ```
 
@@ -47,6 +48,14 @@ If FPL rejects the token, repeat these steps. If it rejects a fresh one too, com
 Past injury news is not available, so the backtest sometimes backs players who were known to be out. Live predictions do use it.
 
 The first run downloads last season's results from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League) into `data/`.
+
+## Optimiser
+
+`fpl plan` picks the transfers, line-ups and chips that score most over the next 6 gameweeks, each worth 90% of the one before. It only prints advice. Every plan is replayed against the FPL rules by separate code before it is shown.
+
+The settings at the top of `fpl/optimiser.py` are judgement calls, not fitted to data. `MIN_GAIN` matters most: it is how many points a chip must add before the plan spends it early. Raise it to hold chips for longer.
+
+It assumes prices stay as they are, and it cannot run while a free hit is active.
 
 ## Data
 

@@ -1,4 +1,4 @@
-"""Command line: `fpl sync`, `status`, `predict` and `backtest`."""
+"""Command line: `fpl sync`, `status`, `predict`, `backtest` and `plan`."""
 
 import argparse
 import os
@@ -12,6 +12,7 @@ from fpl import data, model
 from fpl.api import Client
 from fpl.auth import AuthError
 from fpl.backtest import backtest
+from fpl.optimiser import optimise
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 HORIZON = 6
@@ -148,9 +149,92 @@ def run_backtest(client: Client, entry_id: int | None) -> None:
                 )
 
 
+def plan(client: Client, entry_id: int | None) -> None:
+    if not entry_id:
+        sys.exit("fpl: plan needs FPL_ENTRY_ID in .env")
+    team = client.my_team(entry_id)
+    active = next((c["name"] for c in team["chips"] if c["status_for_entry"] == "active"), None)
+    if active == "freehit":
+        # shortcut: FPL then only shows the temporary squad; support it if plans run after one
+        sys.exit("fpl: cannot plan while a free hit is active; run again after the deadline")
+
+    expected = predictions(client)
+    first = min(next(iter(expected.values())))
+    boot = client.bootstrap()
+    elements = {e["id"]: e for e in boot["elements"]}
+    players = {
+        e["id"]: {
+            "position": data.POSITIONS[e["element_type"]],
+            "team": e["team"],
+            "price": e["now_cost"],
+            "buyable": e["can_transact"] and e["can_select"],
+        }
+        for e in boot["elements"]
+    }
+    used = [c for c in client.entry_history(entry_id)["chips"] if c["event"] < first]
+    money = team["transfers"]
+    free = 1 if money["limit"] is None else money["limit"]
+    if active != "wildcard":  # a wildcard keeps the saved ones, however many moves it makes
+        free = max(0, free - money["made"])
+    args = {
+        "expected": expected,
+        "players": players,
+        "squad": {p["element"]: p["selling_price"] for p in team["picks"]},
+        "bank": money["bank"],
+        "free": free,
+        "active": active,
+    }
+    chips = chips_left(boot["chips"], used, first)
+    forced = [c for c in chips if c["name"] == active and c["start_event"] <= first]
+    print("Working out the best plan, which can take a minute or two...", flush=True)
+    best = optimise(**args, chips=chips)
+    untouched = optimise(**args, chips=forced, transfers=False)
+
+    def names(ids):
+        return ", ".join(elements[p]["web_name"] for p in ids) or "none"
+
+    week = best.weeks[0]
+    print(f"\nGW{week.gw}: {week.points:.1f} expected points")
+    print(f"Chip: {week.chip or 'none'}{' (already active)' if active else ''}")
+    print(f"Transfers: {len(week.buys)}, {free} free, {week.hits * 4} points in hits")
+    for position in data.POSITIONS.values():
+        out = [p for p in week.sells if players[p]["position"] == position]
+        into = [p for p in week.buys if players[p]["position"] == position]
+        if out:
+            print(f"  {position}  out: {names(out)}\n       in:  {names(into)}")
+    print("Starting XI:")
+    for position in data.POSITIONS.values():
+        print(f"  {position}  {names(p for p in week.starters if players[p]['position'] == position)}")
+    print(f"Bench, in order: {names(week.bench)}")
+    print(f"Captain: {names([week.captain])}, vice: {names([week.vice])}")
+    flagged = [p for p in week.starters + week.bench if elements[p]["news"]]
+    for p in flagged:
+        print(f"  Check: {elements[p]['web_name']}: {elements[p]['news']}")
+
+    print("\nOutline after that (will change as news comes in):")
+    for w in best.weeks[1:]:
+        print(
+            f"  GW{w.gw}: {w.points:.1f} points, chip {w.chip or 'none'}, "
+            f"captain {names([w.captain])}, hits {w.hits * 4}\n"
+            f"        out: {names(w.sells)}\n        in:  {names(w.buys)}"
+        )
+    print(f"\nOver {len(best.weeks)} gameweeks: {best.points:.1f} points")
+    print(f"Current squad untouched: {untouched.points:.1f} points")
+    if any(w.chip and w.chip != active for w in best.weeks):
+        print(f"Same without spending more chips: {optimise(**args, chips=forced).points:.1f} points")
+    if best.gap > 0.1:
+        print(f"Time ran out: a better plan might exist, by at most {best.gap:.1f} points")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fpl")
-    commands = {"sync": sync, "status": status, "predict": predict, "backtest": run_backtest}
+    commands = {
+        "sync": sync,
+        "status": status,
+        "predict": predict,
+        "backtest": run_backtest,
+        "plan": plan,
+    }
     parser.add_argument("command", choices=commands)
     command = commands[parser.parse_args().command]
     raw_id = os.environ.get("FPL_ENTRY_ID", "").strip()

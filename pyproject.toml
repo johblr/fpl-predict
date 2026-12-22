@@ -3,7 +3,11 @@ name = "fpl-predict"
 version = "0.1.0"
 description = "Fantasy Premier League assistant"
 requires-python = ">=3.12"
-dependencies = ["requests>=2.32"]
+dependencies = [
+    "highspy>=1.16.1",
+    "pulp>=4.3.1",
+    "requests>=2.32",
+]
 
 [project.scripts]
 fpl = "fpl.cli:main"
