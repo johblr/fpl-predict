@@ -72,7 +72,7 @@ The topic works like a password: anyone who knows it can read your plans. Messag
 
 ## Running it on Fedora
 
-This sends the plan about 6 hours before each deadline. The machine must be on at some point in those 6 hours. If planning fails, for example because the login expired, you get one alert and it keeps trying until the deadline.
+This sends the plan about 3 hours before each deadline. To change that, edit `HOURS_BEFORE` in `fpl/notify.py`. The machine must be on at some point in those 3 hours. If planning fails, for example because the login expired, you get one alert and it keeps trying until the deadline.
 
 After the plan is sent, it checks FPL's injury news every 30 minutes until the deadline. If the news changes for a player in the plan, you get an alert. When FPL links to a new club page, the alert quotes the first sentence that seems to be about the player's fitness. The matching is simple and can pick the wrong sentence, so quotes never change the plan. The plan is not worked out again either: run `fpl plan` if the news matters.
 

@@ -18,7 +18,7 @@ from fpl.auth import AuthError
 from fpl.data import POSITIONS
 from fpl.quotes import club_quote
 
-HOURS_BEFORE = 6
+HOURS_BEFORE = 3
 MAX_BYTES = 4000  # ntfy turns anything over 4096 into an attachment
 
 
