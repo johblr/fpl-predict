@@ -2,6 +2,8 @@
 
 A Fantasy Premier League assistant. It recommends transfers, line-ups and chips. It is read-only: you make the changes yourself.
 
+This project is not connected to the Premier League. The [FPL terms](https://fantasy.premierleague.com/en/help/terms) do not allow automated access to the game, and breaking them can cost you your team. Use it at your own risk.
+
 ## Setup
 
 1. Install [uv](https://docs.astral.sh/uv/).
@@ -46,7 +48,7 @@ If FPL rejects the token, repeat these steps. If it rejects a fresh one too, com
 - **rank**: how well players are put in order (1 is perfect, 0 is random)
 - **top 20**: average points scored by each method's 20 favourite players
 
-Past injury news is not available, so the backtest sometimes backs players who were known to be out. Live predictions do use it.
+The backtest does not use past injury news, so it sometimes backs players who were known to be out. Live predictions do use it.
 
 The first run downloads last season's results from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League) into `data/`.
 
@@ -74,19 +76,18 @@ The topic works like a password: anyone who knows it can read your plans. Messag
 
 This sends the plan about 3 hours before each deadline. To change that, edit `HOURS_BEFORE` in `fpl/notify.py`. The machine must be on at some point in those 3 hours. If planning fails, for example because the login expired, you get one alert and it keeps trying until the deadline.
 
-After the plan is sent, it checks FPL's injury news every 30 minutes until the deadline. If the news changes for a player in the plan, you get an alert. When FPL links to a new club page, the alert quotes the first sentence that seems to be about the player's fitness. The matching is simple and can pick the wrong sentence, so quotes never change the plan. The plan is not worked out again either: run `fpl plan` if the news matters.
+After the plan is sent, it checks FPL's injury news every 30 minutes until the deadline. If the news changes for a player in the plan, you get an alert. You also get one alert if the check itself fails. When FPL links to a new club page, the alert quotes the first sentence that seems to be about the player's fitness. The matching is simple and can pick the wrong sentence, so quotes never change the plan. The plan is not worked out again either: run `fpl plan` if the news matters.
 
-1. Install the tools and sign in to GitHub, because the repository is private:
+1. Install the tools:
 
    ```bash
-   sudo dnf install uv gh
-   gh auth login
+   sudo dnf install uv git
    ```
 
 2. Clone it. The timer expects the project in `~/repos/fpl-predict`:
 
    ```bash
-   gh repo clone johblr/fpl-predict ~/repos/fpl-predict
+   git clone https://github.com/johblr/fpl-predict.git ~/repos/fpl-predict
    cd ~/repos/fpl-predict
    ```
 
@@ -103,6 +104,8 @@ After the plan is sent, it checks FPL's injury news every 30 minutes until the d
 
 `systemctl --user list-timers fpl.timer` shows the next check, and `journalctl --user -u fpl.service` shows the logs.
 
+Messages show times in the machine's time zone. To use another, add a line such as `TZ=Europe/London` to `.env`.
+
 To update, run `git pull` in `~/repos/fpl-predict`. If files in `deploy/` changed, repeat the `cp` and `daemon-reload` commands.
 
 ## Data
@@ -111,3 +114,7 @@ Everything is in `data/`, which git ignores.
 
 - `cache.db`: raw API responses. Every `bootstrap-static` response is kept, because FPL does not publish past injury news. Back this file up if you care about backtests.
 - `token.json`: the current login. Deleting it means logging in again.
+
+## Licence
+
+[MIT](LICENSE). It covers the code, not the FPL data the code downloads.
