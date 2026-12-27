@@ -300,12 +300,27 @@ def send(client: Client, entry_id: int | None, league_id: int | None, if_due: bo
     config = notify.Config.from_env()
     gw, deadline = notify.next_deadline(client, datetime.now(UTC))
     if if_due and notify.last_result(client.data_dir, gw) == "sent":
-        # Just under the timer's 30 minutes, so that every run sees fresh news.
-        elements = {e["id"]: e for e in client.bootstrap(max_age=20 * 60)["elements"]}
-        alert, news = notify.late_news(client.data_dir, gw, deadline, elements)
+        told = notify.record(client.data_dir, gw)
+        warned = told.get("warned", False)
+        try:
+            # Just under the timer's 30 minutes, so that every run sees fresh news.
+            elements = {e["id"]: e for e in client.bootstrap(max_age=20 * 60)["elements"]}
+            alert, news = notify.late_news(client.data_dir, gw, deadline, elements)
+        except Exception:
+            # Say so once, or silence would look like no news.
+            if not warned:
+                notify.publish(
+                    config,
+                    f"GW{gw}: late news not checked",
+                    "Could not read FPL's injury news. The bot keeps trying until the deadline, "
+                    "but look at FPL yourself too.",
+                    urgent=True,
+                )
+                notify.mark(client.data_dir, gw, "sent", told["news"], warned=True)
+            raise
         if alert:
             notify.publish(config, *alert, urgent=True)
-            notify.mark(client.data_dir, gw, "sent", news)
+            notify.mark(client.data_dir, gw, "sent", news, warned)
         print(f"GW{gw} plan already sent; {'sent late news' if alert else 'no late news'}")
         return
     if if_due and not notify.due(client.data_dir, gw, deadline, datetime.now(UTC)):

@@ -54,12 +54,12 @@ def access_token(data_dir: Path, seed: str) -> str:
         state["refresh_token"] = new.get("refresh_token", state["refresh_token"])
         state["access_token"] = new["access_token"]
         state["expires_at"] = time.time() + new["expires_in"]
-        _save(path, state)
+        save(path, state)
         return state["access_token"]
 
 
-def _save(path: Path, state: dict) -> None:
-    """Replace the file in one step, so a crash cannot leave half a token."""
+def save(path: Path, state: dict) -> None:
+    """Replace the file in one step, so a crash cannot leave half of it."""
     tmp = path.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

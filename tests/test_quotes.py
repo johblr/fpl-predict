@@ -20,6 +20,9 @@ def player(web_name, first="", second=""):
         ("<p>Bruno Guimarães is fit.</p>", player("Bruno G.", "Bruno", "Guimarães"), "Bruno Guimarães is fit."),
         ("<head><title>Enzo injury news</title></head><h1>Enzo fit?</h1><p>Enzo is ill.</p>", ENZO, "Enzo is ill."),
         ("<p>Enzo Maresca says nobody is injured.</p>", ENZO, None),
+        ("<p>Enzo Maresca says Enzo is injured.</p>", ENZO, "Enzo Maresca says Enzo is injured."),
+        ("<p>Nico O’Reilly is fit.</p>", player("O'Reilly"), "Nico O’Reilly is fit."),
+        ("<p>Jan Paul van Hecke is fit.</p>", player("Van Hecke"), "Jan Paul van Hecke is fit."),
         ("<p>Enzo scored.</p><script>Enzo injured.</script>", ENZO, None),
     ],
 )  # fmt: skip

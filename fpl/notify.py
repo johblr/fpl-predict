@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 
 from fpl.api import HOUR, Client
-from fpl.auth import AuthError
+from fpl.auth import AuthError, save
 from fpl.data import POSITIONS
 from fpl.quotes import club_quote
 
@@ -66,7 +66,7 @@ def next_deadline(client: Client, now: datetime) -> tuple[int, datetime]:
 
 def last_result(data_dir: Path, gw: int) -> str | None:
     """'sent', 'failed' (the alert went out) or None for a gameweek."""
-    return _record(data_dir, gw).get("result")
+    return record(data_dir, gw).get("result")
 
 
 def due(data_dir: Path, gw: int, deadline: datetime, now: datetime) -> bool:
@@ -76,13 +76,18 @@ def due(data_dir: Path, gw: int, deadline: datetime, now: datetime) -> bool:
     )
 
 
-def mark(data_dir: Path, gw: int, result: str, news: dict | None = None) -> None:
-    """`news` is what you have been told about the planned squad; see `squad_news`."""
-    record = {"result": result, "news": news or {}}
-    (data_dir / "notified.json").write_text(json.dumps({str(gw): record}))
+def mark(
+    data_dir: Path, gw: int, result: str, news: dict | None = None, warned: bool = False
+) -> None:
+    """`news` is what you have been told about the planned squad; see `squad_news`.
+
+    `warned` means you know that a check for late news failed.
+    """
+    entry = {"result": result, "news": news or {}, "warned": warned}
+    save(data_dir / "notified.json", {str(gw): entry})
 
 
-def _record(data_dir: Path, gw: int) -> dict:
+def record(data_dir: Path, gw: int) -> dict:
     path = data_dir / "notified.json"
     return json.loads(path.read_text()).get(str(gw), {}) if path.exists() else {}
 
@@ -100,7 +105,7 @@ def late_news(
     data_dir: Path, gw: int, deadline: datetime, elements: dict
 ) -> tuple[tuple[str, str] | None, dict]:
     """((title, text) or None, news to save) for planned players whose news has changed."""
-    told = _record(data_dir, gw)["news"]
+    told = record(data_dir, gw)["news"]
     news = told | squad_news(told, elements)
     names, lines = [], []
     for p, (text, link) in news.items():

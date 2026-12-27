@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -37,12 +38,17 @@ def run(tmp_path, monkeypatch):
 
     def run(hours):
         run.left = timedelta(hours=hours)
-        latest = {"elements": [e | {"id": i} for i, e in run.elements.items()]}
-        client = SimpleNamespace(data_dir=tmp_path, bootstrap=lambda max_age: latest)
+        def bootstrap(max_age):
+            if run.fpl_down:
+                raise ConnectionError
+            return {"elements": [e | {"id": i} for i, e in run.elements.items()]}
+
+        client = SimpleNamespace(data_dir=tmp_path, bootstrap=bootstrap)
         cli.send(client, 1, None, if_due=True)
         return sent
 
     run.advise, run.sent, run.elements = advice, sent, advice().elements
+    run.fpl_down = False
     return run
 
 
@@ -60,6 +66,42 @@ def test_late_news_is_sent_once_and_only_for_planned_players(run):
     run.elements[3]["news"] = ""
     assert run(1)[1:] == ["GW17 late news: Buyer, Star"]
     assert len(run(0.5)) == 2
+
+
+def test_a_failed_late_check_warns_once_and_forgets_nothing(run):
+    run(2.9)
+    run.fpl_down = True
+    for hours in (2.4, 1.9):
+        with pytest.raises(ConnectionError):
+            run(hours)
+    assert run.sent[1:] == ["GW17: late news not checked"]
+    run.fpl_down = False
+    run.elements[2]["news"] = "Hamstring injury"
+    assert run(1.4)[2:] == ["GW17 late news: Buyer"]
+    run.fpl_down = True
+    with pytest.raises(ConnectionError):
+        run(0.9)
+    assert len(run.sent) == 3
+
+
+def test_an_interrupted_save_keeps_the_old_record(tmp_path, monkeypatch):
+    notify.mark(tmp_path, 17, "sent")
+
+    def power_cut(state, file):
+        raise OSError
+
+    monkeypatch.setattr(json, "dump", power_cut)
+    with pytest.raises(OSError):
+        notify.mark(tmp_path, 17, "failed")
+    assert notify.last_result(tmp_path, 17) == "sent"
+
+
+def test_reads_records_saved_before_warnings_existed(run, tmp_path):
+    old = {"17": {"result": "sent", "news": {"2": ["", None]}}}
+    (tmp_path / "notified.json").write_text(json.dumps(old))
+    run.elements[2]["news"] = "Hamstring injury"
+    run(2)
+    assert run(1.5) == ["GW17 late news: Buyer"]
 
 
 def test_late_news_quotes_only_a_new_club_page(tmp_path, monkeypatch):

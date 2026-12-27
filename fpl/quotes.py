@@ -33,13 +33,15 @@ def find(page: str, player: dict) -> str | None:
     words = player["web_name"].replace(".", " ").split()
     # Clubs don't write FPL's initials, as in "J.Araujo" or "Bruno G."
     name = _plain(" ".join([w for w in words if len(w) > 2] or words))
+    name = name.removeprefix("Van ")  # clubs write both "Van" and "van"
     full_name = _plain(f"{player['first_name']} {player['second_name']} {name}").split()
     # A following surname means someone else: "Enzo Maresca" is not Enzo Fernández.
     named = re.compile(rf"\b{re.escape(name)}\b(?: ([A-Z][\w-]+))?")
     for line in page.split("\n"):
         for sentence in re.split(r"(?<=[.?!])\s+", " ".join(line.split())):
-            match = named.search(_plain(sentence))
-            if match and (not match[1] or match[1] in full_name) and NEWS_WORDS.search(sentence):
+            matches = named.finditer(_plain(sentence))
+            match = next((m for m in matches if not m[1] or m[1] in full_name), None)
+            if match and NEWS_WORDS.search(sentence):
                 if len(sentence) <= MAX_LENGTH:
                     return sentence
                 start = max(0, match.start() - MAX_LENGTH // 2)  # keep the name in view
@@ -48,7 +50,8 @@ def find(page: str, player: dict) -> str | None:
 
 
 def _plain(text: str) -> str:
-    """Without accents, which clubs and FPL use differently."""
+    """Without accents and curly apostrophes, which clubs and FPL use differently."""
+    text = text.replace("’", "'")
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
